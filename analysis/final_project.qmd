@@ -277,6 +277,8 @@ The matched comparison retains `r fmt_n(nrow(pairs))` pairs. The difference (sol
 
 ```{r}
 #| label: fig-balance
+#| fig-height: 10
+#| fig-width: 8
 #| fig-cap: "Absolute standardized mean differences before and after matching. The 0.10 reference is a diagnostic, not proof of balance on unobserved factors."
 balance <- cobalt::bal.tab(match_out, un = TRUE, binary = "std")
 cobalt::love.plot(balance, stats = "mean.diffs", abs = TRUE,
