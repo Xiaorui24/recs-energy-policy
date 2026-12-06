@@ -1,462 +1,442 @@
 ---
-title: "Household Energy Affordability, Solar Adoption and Targeted Energy Assistance"
-author: "Xiaorui Shi & Ruiyang Zhang"
-editor: visual
+title: "Household Energy Affordability and the Clean Energy Transition"
+subtitle: "Evidence from the 2020 U.S. Residential Energy Consumption Survey"
+author: "Xiaorui Shi and Ruiyang Zhang"
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-title: "In this report"
+    number-sections: true
+    code-fold: true
+    code-tools: true
+    embed-resources: true
+    fig-width: 8
+    fig-height: 4.5
+    df-print: kable
 execute:
   warning: true
-format: 
-  html:
-    embed-resources: true
+  error: false
+  message: false
 ---
 
-## Research questions and interpretation
+::: {.callout-note}
+## Research status
 
-This study uses 2020 RECS household microdata to compare annual energy expenditures, examine the association between residential solar ownership and expenditures, and simulate a hypothetical targeted energy credit. Predictive models are evaluated on held-out households. The solar comparison is observational, not a causal estimate. The policy exercise is a static accounting scenario, not a forecast of actual program uptake or behavioral responses. Results below are generated from the code rather than copied from the original rendered report.
+This is a methodological revision of a co-authored graduate research project. All numerical results in a newly rendered report are generated from the revised analysis. The archived course report used different specifications and contains superseded estimates. This study is not an official EIA evaluation.
+:::
 
-## Libraries
+# Policy context and research questions
+
+Energy affordability is a distributional challenge as well as a question of energy demand. Household resources, climate, building characteristics and access to clean technologies can shape annual expenditure. A transition that lowers energy costs for some households need not benefit those who face barriers to installing solar or improving building efficiency.
+
+This report investigates three complementary questions using 2020 household data:
+
+1. How do annual energy expenditures vary across income groups, and how accurately can household characteristics predict expenditures?
+2. How does expenditure differ between otherwise comparable households with and without on-site solar generation?
+3. What would a hypothetical energy credit targeted at low-income, high-spending households cost, and how would assistance be distributed?
+
+Prediction, observational comparison and static policy simulation answer different questions. None establishes a causal policy impact without additional assumptions and evidence.
+
+# Data and analytical design
+
+The source is the U.S. Energy Information Administration (EIA) 2020 RECS public-use microdata, version 7, with one record per housing unit (DOEID). The analysis uses total annual expenditure on electricity, natural gas, propane and fuel oil (TOTALDOL) in nominal 2020 dollars. Negative values are permitted by the official codebook and are retained rather than automatically treated as missing. Household size is top-coded at seven; spending per recorded household member is therefore approximate for the largest households.
+
+The codebook distinguishes solar generation (1), no solar generation (0), and not applicable (-2, apartments with two or more units). The latter is not equivalent to no solar and is excluded only from the binary solar comparison. Income and housing-vintage categories are modeled as categorical variables, not equally spaced continuous quantities.
 
 ```{r}
+#| label: setup
 library(tidyverse)
-library(readr)
-library(broom)
-library(here)
 library(tidymodels)
-library(srvyr)
-library(themis)  
-library(tictoc)
-library(tune)
 library(MatchIt)
 library(cobalt)
-library(vip)
-```
-
-## Data
-
-```{r}
-raw_recs <- readr::read_csv(here("data", "RECS", "recs2020_public_v7.csv")) %>%
-  janitor::clean_names()
-```
-
-This dataset contains household-level energy characteristics on the housing unit, usage patterns, household demographics, and energy bills in 2020. An observation can be uniquely identified by DOEID. This dataset includes both character and numeric columns.\
-Source: [2020 Residential Energy Consumption Survey (RECS)](https://www.eia.gov/consumption/residential/data/2020/)
-
-# Preliminary Data Cleaning
-
-## Variable selection
-
-```{r}
-recs<- raw_recs %>% 
-  select(!starts_with("z")) %>% # drop imputation indicator
-  rename(final_nweight = nweight,
-         cost = totaldol,
-         evhome = evchrghome,
-         energyassist = energyasst,
-         finishbase = basefin,
-         outbulb = lgtoutany,
-         lightmore8=lgtinmore8,
-         led = lgtinled) %>% 
-  select(!starts_with("btu")) %>% 
-  select(!starts_with("nweight")) %>% 
-  select(!starts_with("dol")) %>% 
-  select(!ends_with("btu")) %>% 
-  select(!starts_with("totalbtu")) %>% 
-  select(!starts_with("kwh")) %>% 
-  select(!starts_with("gallon")) %>% 
-  select(!starts_with("cufeetng")) %>% 
-  select(!starts_with("period")) %>% 
-  select(!starts_with("totaldol")) %>% 
-  select(-c(regionc, state_fips, state_postal, iecc_climate_code, usehumid, useel, elother,elwater,elwarm,elfood,elcool,dvd,vcr,dbt99,dbt1,crawl,cooktopindt,combodvr,coldma,cellphone,cellar,cablesat,blender,atticfan,atticfin,appother,woodtype,tothsqft,totcsqft,tvonwe2,tvonwe3,tvonwd2,tvonwd3,tvsize2,tvsize3,tvtype2,tvtype3,ugoth,useequipaux,usecoffee,topfront,studio,sqftrange,smartspk,sizrfri2,sepdvr,poolpump,playsta,outlet,oven,ovenfuel,rangefuel,rangeindt,range,othrooms,origwin,nummeal,numtablet,numsmphone,numlaptop,nhafbath,monpool,lpother,locrfri2,intstream,ice,usehumid,numporthum,h2omain,h2oapt,gargheat,gargcool,foother,uprtfrzr,tvaudiosys,freezer,cooktopfuel,cooktop,agerfri2, usecfan, humidtype, dehumtype, usedehum,numportdehum, dwcycle, dryrfuel, heatapt, cwasher,heathome, dntheat, aircond,coolapt,stories)) %>%
-  select(!starts_with("ev")) %>% 
-  select(!starts_with("energyasst")) %>% 
-  select(!starts_with("base")) %>% 
-  select(!starts_with("attc")) %>% 
-  select(!starts_with("acequip")) %>% 
-  select(!starts_with("tvuse")) %>% 
-  select(!starts_with("tl")) %>% 
-  select(!starts_with("ss")) %>% 
-  select(!starts_with("sqftin")) %>% 
-  select(!starts_with("outgrill")) %>% 
-  select(!starts_with("fuel")) %>% 
-  select(!starts_with("more")) %>% 
-  select(!starts_with("lgtout")) %>% 
-  select(!starts_with("lgtin")) %>% 
-  select(!starts_with("intype")) %>% 
-  select(!starts_with("equipaux")) %>% 
-  select(!starts_with("typerfr")) %>% 
-  select(!ends_with("pay"))
-```
-
-## Clean missing values
-
-```{r}
-# turn <0 to NA
-recs <- recs %>% 
-  mutate(across(c(typetherm, tvtype1, tvsize1, starts_with("temp"), solar, sizrfri1, sizfreez, sizeofgarage, rooftype, highceil, equipm, washtemp),~ifelse(.<0, NA, .)))
-
-# turn <0 to 0
-recs <- recs %>% 
-  mutate(across(c(whypowerout, wheatbkt, tvonwe1, tvonwd1, telldays, swimpool, rovenuse, rcookuse, prkgplc1, payhelp, ovenuse, starts_with("num"), starts_with("no"), montub, intdataacc, housefan, heatcntl, geohp, dwashuse, dryruse, coolcntl, cooktopuse, concrete, finishbase, attic, amtmicro, washload),~ifelse(.<0, 0, .)))
-
-# turn <0 to other values
-recs <- recs %>% 
-  mutate(smartmeter = ifelse(smartmeter<0, 2, smartmeter),
-         across(c(equipage, starts_with("age")),~ifelse(.<0, 1,.)))
-
-# turn NA to 0
-recs <- recs %>% 
-  mutate(medicaldev = ifelse(is.na(medicaldev), 0,medicaldev))
-```
-
-# Microsimulation
-
-Eligibility requires annual household income below $25,000 (income categories 1–7) and annual energy expenditure per person of at least $1,293. This is a per-person spending threshold, not the conventional energy-burden ratio (energy spending divided by income). The original illustrative formula assigns $200 for housing-vintage categories 1, 2, 6 and 7, $120 for categories 3, 4 and 5, $600 per household member age 65 or older, and $200 for medical-device use, less $125 per income category above the lowest. The category penalty is a design assumption, not a 5% marginal rate on actual income. Confirm the vintage schedule and test alternative thresholds before recommending a real policy.
-
-```{r}
-# Keep one record per household; do not join on nonunique household traits.
-policy_data <- raw_recs %>%
-  transmute(doeid, cost = totaldol, member = nhsldmem,
-            income = moneypy, year = yearmaderange,
-            elderly = numadult2, medical = medicaldev,
-            weight = nweight)
-stopifnot(!anyNA(policy_data$doeid), !anyDuplicated(policy_data$doeid))
-
-policy_data <- policy_data %>%
-  mutate(valid = is.finite(cost) & cost >= 0 &
-           is.finite(member) & member > 0 &
-           income %in% 1:16 & year %in% 1:7 &
-           is.finite(elderly) & elderly >= 0 & elderly <= member &
-           medical %in% c(0, 1) &
-           is.finite(weight) & weight > 0)
-policy_data$valid[is.na(policy_data$valid)] <- FALSE
-tibble(input_n = nrow(policy_data),
-       excluded_n = sum(!policy_data$valid))
-
-micro_recs <- policy_data %>%
-  filter(valid) %>%
-  mutate(avg_cost = cost / member,
-         eligible = income < 8 & avg_cost >= 1293,
-         base = if_else(year %in% c(1, 2, 6, 7), 200, 120),
-         credit = if_else(eligible,
-                          pmax(base + elderly * 600 + medical * 200 -
-                                 125 * (income - 1), 0), 0),
-         post_cost = cost - credit,
-         avg_cost_decile = ntile(avg_cost, 10))
-stopifnot(!anyDuplicated(micro_recs$doeid), all(micro_recs$credit >= 0))
-
-# Final-weight point estimates; no design-based uncertainty claimed.
-micro_recs %>%
-  summarise(weighted_credit_total = sum(credit * weight),
-            represented_households = sum(weight),
-            weighted_recipients = sum(weight[credit > 0]))
-
-policy_groups <- micro_recs %>%
-  group_by(avg_cost_decile, income) %>%
-  summarise(n = n(), pre_cost = weighted.mean(cost, weight),
-            mean_credit = weighted.mean(credit, weight),
-            post_cost = weighted.mean(post_cost, weight), .groups = "drop")
-policy_groups
-```
-
-The estimates are conditional on the complete-case sample and assumed full take-up. Deciles are sample-based, while group means and totals use final survey weights. Use EIA's jackknife replicate weights for design-based uncertainty before publishing national estimates. Test caps at actual expenditure, alternative vintage schedules, income cliffs, and alternative eligibility rules. The previous $936.7 million result is withdrawn pending a fresh run because the published join used nonunique characteristics and may have duplicated households.
-
-# Further data cleaning
-
-## Turn character and numeric variables to nominal
-
-```{r}
-nominal_var <- recs %>% 
-  select(-c(washload, tvcolor, totsqft_en, totrooms, cost, tvonwe1, tvonwd1, starts_with("temp"), telldays, sqftest, rovenuse, rcookuse, ovenuse, final_nweight, starts_with("num"), noheatdays, noacdays, nhsldmem, ncombath, montub, micro, lightmore8, hhage, hdd65, hdd30yr_pub, gwt, elperiph, dwashuse, dryruse, door1sum, doeid, desktop, cooktopuse, cdd65, cdd30yr_pub, bedrooms, amtmicro)) %>% 
-  colnames()
-
-recs <- recs %>% 
-  mutate(across(all_of(nominal_var),~as.factor(.)))
-```
-
-## Prepare Data for Machine Learning
-
-```{r}
-set.seed(050525)
-split <- initial_split(recs, prop = 0.8)
-train_data <- training(split)
-test_data  <- testing(split)
-
-set.seed(050525)
-folds <- vfold_cv(train_data, v = 5)
-```
-
-# Machine Learning to Predict Energy Cost
-
-Given the significant variation in annual household energy expenditures, we employed machine learning methods to predict energy cost using key household-level characteristics. Accurate prediction enables better targeting of energy assistance programs and enhances the design of equity-driven energy policies.
-
-We applied three supervised learning algorithms:
-
-1\. Lasso Regression: For interpretable, linear modeling with automatic feature selection.
-
-2\. Random Forest: A non-parametric ensemble method that captures complex interactions.
-
-3\. XGBoost: A gradient boosting method offering high predictive power.
-
-Models use five-fold cross-validation on the training split and a common hold-out sample. Metrics are unweighted sample-level prediction diagnostics, not national population estimates. Yardstick rsq is squared correlation, not necessarily 1 minus SSE/SST.
-
-## Data Processing
-
-We began by cleaning the RECS 2020 dataset and preparing it for modeling. The following preprocessing steps were applied:
-
-1.  Excluded the household identifier and final survey weight from predictors; removed zero-variance predictors within recipes. The legacy recoding of negative survey codes should be checked variable-by-variable against the EIA codebook before publication;
-2.  Converted categorical variables to dummy variables;
-3.  Imputed missing numeric values using the median;
-4.  Normalized numeric variables when required (Lasso only);
-5.  Created a 5-fold cross-validation object to ensure model robustness.
-
-## Model 1: LASSO
-
-```{r}
-
-lasso_rec <- recipe(cost ~ ., data = train_data) %>%
-  update_role(doeid, final_nweight, new_role = "id") %>%
-  step_unknown(all_nominal_predictors()) %>%
-  step_dummy(all_nominal_predictors(), one_hot = TRUE) %>%
-  step_impute_median(all_numeric_predictors()) %>%
-  step_zv(all_predictors()) %>%
-  step_normalize(all_numeric_predictors())
-
-lasso_mod <- linear_reg(penalty = tune(), mixture = 1) %>%
-  set_mode("regression") %>%
-  set_engine("glmnet")
-
-lasso_wf <- workflow() %>%
-  add_recipe(lasso_rec) %>%
-  add_model(lasso_mod)
-
-lasso_grid <- grid_regular(penalty(), levels = 20)
-
-tic()
-lasso_res <- tune_grid(
-  lasso_wf,
-  resamples = folds,
-  grid = lasso_grid,
-  metrics = metric_set(rmse, rsq)
-)
-toc()
-
-collect_metrics(lasso_res)
-
-best_lasso <- select_best(lasso_res, metric = "rmse")
-
-final_lasso_wf <- finalize_workflow(lasso_wf, best_lasso)
-
-final_lasso_fit <- fit(final_lasso_wf, data = train_data)
-
-lasso_coef <- tidy(final_lasso_fit)
-
-lasso_preds <- predict(final_lasso_fit, new_data = test_data) %>%
-  bind_cols(test_data %>% select(cost))
-
-metrics(lasso_preds, truth = cost, estimate = .pred)
-
-```
-
-The table above reports the hold-out metrics from this run.
-
-## Model 2: Random Forest
-
-```{r}
-
-rf_rec <- recipe(cost ~ ., data = train_data) %>%
-  update_role(doeid, final_nweight, new_role = "id") %>%
-  step_unknown(all_nominal_predictors()) %>%
-  step_dummy(all_nominal_predictors()) %>%
-  step_impute_median(all_numeric_predictors()) %>%
-  step_zv(all_predictors())  
-
-rf_mod <- rand_forest(
-  mtry = tune(), 
-  min_n = tune(), 
-  trees = 100
-) %>%
-  set_engine("ranger", importance = "permutation") %>%
-  set_mode("regression")
-
-rf_wf <- workflow() %>%
-  add_recipe(rf_rec) %>%
-  add_model(rf_mod)
-
-rf_grid <- grid_random(
-  mtry(range = c(10, 30)),
-  min_n(range = c(2, 20)),
-  size = 20
-)
-
-set.seed(050525)
-tic()
-rf_res <- tune_grid(
-  rf_wf,
-  resamples = folds,
-  grid = rf_grid,
-  metrics = metric_set(rmse, rsq),
-  control = control_grid(verbose = TRUE)
-)
-toc()
-
-collect_metrics(rf_res)
-
-best_rf <- select_best(rf_res, metric = "rmse")
-
-final_rf_wf <- finalize_workflow(rf_wf, best_rf)
-final_rf_fit <- fit(final_rf_wf, data = train_data)
-
-rf_preds <- predict(final_rf_fit, new_data = test_data) %>%
-  bind_cols(test_data %>% select(cost))
-
-metrics(rf_preds, truth = cost, estimate = .pred)
-```
-
-The table above reports the hold-out metrics from this run.
-
-```{r}
-vip(final_rf_fit$fit$fit, num_features = 20)
-```
-
-This variable importance plot highlights the top predictors of household energy costs, as identified by the permutation-based importance scores from the random forest model. Key drivers include home size (sqftest, totsqft_en), household size, and heating degree days—reinforcing the role of building characteristics and climate in shaping energy expenditures.
-
-## Model 3: XGBoost
-
-```{r}
-xgb_rec <- recipe(cost ~ ., data = train_data) %>%
-  update_role(doeid, final_nweight, new_role = "id") %>%
-  step_unknown(all_nominal_predictors()) %>%
-  step_dummy(all_nominal_predictors()) %>%
-  step_impute_median(all_numeric_predictors()) %>%
-  step_zv(all_predictors())
-
-xgb_mod <- boost_tree(
-  trees = 100,
-  tree_depth = tune(),
-  learn_rate = tune(),
-  loss_reduction = tune(),
-  sample_size = tune(),
-  mtry = tune(),
-  min_n = tune()
-) %>%
-  set_engine("xgboost") %>%
-  set_mode("regression")
-
-xgb_wf <- workflow() %>%
-  add_recipe(xgb_rec) %>%
-  add_model(xgb_mod)
-
-xgb_grid <- grid_latin_hypercube(
-  tree_depth(),
-  learn_rate(),
-  loss_reduction(),
-  sample_size = sample_prop(),
-  finalize(mtry(), train_data),
-   min_n(),
-  size = 20
-)
-
-set.seed(050525)
-
-xgb_res <- tune_grid(
-  xgb_wf,
-  resamples = folds,
-  grid = xgb_grid,
-  metrics = metric_set(rmse, rsq),
-  control = control_grid(verbose = TRUE)
-)
-
-xgb_res %>% show_best()
-
-```
-
-```{r}
-best_xgb <- select_best(xgb_res, metric = "rmse")
-final_xgb_wf <- finalize_workflow(xgb_wf, best_xgb)
-final_xgb_fit <- fit(final_xgb_wf, data = train_data)
-
-xgb_preds <- predict(final_xgb_fit, new_data = test_data) %>%
-  bind_cols(test_data %>% select(cost))
-
-metrics(xgb_preds, truth = cost, estimate = .pred)
-```
-
-The table above reports the hold-out metrics from this run.
-
-Compare the newly generated hold-out metrics before ranking the models. In the original rendered report, XGBoost had the lowest displayed RMSE, but its final hyperparameters did not match the documented tuning run. The revised workflow uses the selected cross-validation configuration. These predictions are not evidence of causal drivers.
-
-# Solar ownership and energy expenditure
-
-Solar ownership is not randomized. The analysis compares observed annual expenditure across households with and without solar, first without adjustment and then using 1:1 nearest-neighbor propensity-score matching on income category, dwelling size, housing vintage and climate zone. Both comparisons are unweighted sample associations, not nationally representative estimates or proof of causal savings. Verify covariate balance, common support and remaining confounding before interpreting the matched contrast.
-
-```{r}
-# Explicitly map the original RECS response: 0 = no, 1 = yes.
-solar_data <- raw_recs %>%
-  transmute(doeid, cost = totaldol, solar = solar,
-            moneypy = factor(moneypy), sqftest,
-            yearmaderange = factor(yearmaderange), ba_climate) %>%
-  filter(solar %in% c(0, 1), is.finite(cost), cost >= 0,
-         is.finite(sqftest), sqftest > 0,
-         as.character(moneypy) %in% as.character(1:16),
-         as.character(yearmaderange) %in% as.character(1:7),
-         !is.na(ba_climate)) %>%
-  mutate(ba_climate = factor(ba_climate)) %>%
-  drop_na()
-stopifnot(n_distinct(solar_data$solar) == 2,
-          !anyDuplicated(solar_data$doeid))
-mean_diff <- function(y, z) mean(y[z == 1]) - mean(y[z == 0])
-unmatched_diff <- mean_diff(solar_data$cost, solar_data$solar)
+library(here)
+here::i_am("analysis/final_project.qmd")
 set.seed(50525)
-B <- 9999L
-perm_diffs <- replicate(B, mean_diff(solar_data$cost, sample(solar_data$solar)))
-unmatched_p <- (1 + sum(abs(perm_diffs) >= abs(unmatched_diff))) / (B + 1)
+options(scipen = 999)
+theme_set(theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(),
+        plot.title.position = "plot",
+        plot.title = element_text(face = "bold", colour = "#173b43"),
+        plot.caption = element_text(colour = "#52636a", hjust = 0),
+        legend.position = "bottom"))
+ink <- "#236f73"
+muted <- "#9fb5bb"
+money <- scales::label_dollar(accuracy = 1)
+fmt_n <- scales::label_comma(accuracy = 1)
+rep_cols <- paste0("nweight", 1:60)
+core_cols <- c("doeid", "totaldol", "nweight", "nhsldmem", "moneypy",
+               "yearmaderange", "numadult2", "medicaldev", "solar",
+               "ba_climate", "sqftest", "hdd65", "cdd65", "typehuq", "kownrent")
+raw <- readr::read_csv(here("data", "RECS", "recs2020_public_v7.csv"),
+                       show_col_types = FALSE) |>
+  janitor::clean_names()
+stopifnot(all(c(core_cols, rep_cols) %in% names(raw)),
+          !anyNA(raw$doeid), !anyDuplicated(raw$doeid))
 
-match_out <- matchit(solar ~ moneypy + sqftest + yearmaderange + ba_climate,
-                     data = solar_data, method = "nearest", ratio = 1,
-                     replace = FALSE, estimand = "ATT")
-matched_data <- match.data(match_out)
-pairs <- matched_data %>%
-  group_by(subclass) %>%
+# Check the selected variables against the v7 codebook, not a blanket
+# rule treating negative values or missing codes as zeros.
+check_codes <- function(x, valid, name) {
+  unexpected <- setdiff(unique(x[!is.na(x)]), valid)
+  if (length(unexpected)) stop(name, ": unexpected codes: ",
+                               paste(unexpected, collapse = ", "))
+}
+check_codes(raw$moneypy, 1:16, "MONEYPY")
+check_codes(raw$yearmaderange, 1:9, "YEARMADERANGE")
+check_codes(raw$solar, c(-2, 0, 1), "SOLAR")
+check_codes(raw$medicaldev, 0:1, "MEDICALDEV")
+check_codes(raw$nhsldmem, 1:7, "NHSLDMEM")
+check_codes(raw$numadult2, 0:6, "NUMADULT2")
+check_codes(raw$typehuq, 1:5, "TYPEHUQ")
+check_codes(raw$kownrent, 1:3, "KOWNRENT")
+stopifnot(all(is.finite(raw$nweight) & raw$nweight > 0),
+          all(is.finite(as.matrix(raw[rep_cols]))),
+          all(as.matrix(raw[rep_cols]) >= 0))
+dat <- raw |> select(all_of(c(core_cols, rep_cols))) |>
+  rename(cost = totaldol, weight = nweight, members = nhsldmem,
+         income = moneypy, vintage = yearmaderange,
+         elderly = numadult2, medical = medicaldev,
+         climate = ba_climate, sqft = sqftest,
+         housing = typehuq, tenure = kownrent)
+income_labels <- c("Under $5k", "$5–7.5k", "$7.5–10k", "$10–12.5k",
+                   "$12.5–15k", "$15–20k", "$20–25k", "$25–30k",
+                   "$30–35k", "$35–40k", "$40–50k", "$50–60k",
+                   "$60–75k", "$75–100k", "$100–150k", "$150k+")
+income_band <- function(x) factor(x, levels = 1:16, labels = income_labels)
+valid_cost <- function(x) is.finite(x)
+data_audit <- tibble(
+  measure = c("Household records", "Unique household IDs",
+              "Missing expenditure", "Negative expenditure (retained)",
+              "Solar not applicable", "Missing solar response"),
+  n = c(nrow(dat), n_distinct(dat$doeid), sum(!valid_cost(dat$cost)),
+        sum(dat$cost < 0, na.rm = TRUE), sum(dat$solar == -2, na.rm = TRUE),
+        sum(is.na(dat$solar))))
+knitr::kable(data_audit, col.names = c("Data check", "Records"))
+```
+
+The source contains `r fmt_n(nrow(dat))` unique household records. Each analysis defines its own eligibility or complete-case sample and reports exclusions. Final survey weights are used for population summaries and the policy simulation. The prediction and matching exercises are unweighted sample-level analyses and are not national estimates.
+
+## Energy expenditure across income groups
+
+```{r}
+#| label: fig-income
+#| fig-cap: "Weighted mean annual household energy expenditure by income band. Source: 2020 RECS v7. Nominal 2020 USD; valid expenditure and income records."
+income_summary <- dat |>
+  filter(valid_cost(cost), !is.na(income)) |>
+  mutate(income_group = income_band(income)) |>
+  group_by(income_group) |>
+  summarise(sample_n = n(), mean_cost = weighted.mean(cost, weight),
+            .groups = "drop")
+ggplot(income_summary, aes(income_group, mean_cost)) +
+  geom_col(fill = ink) + coord_flip() +
+  scale_y_continuous(labels = money) +
+  labs(x = NULL, y = "Annual expenditure (USD)")
+```
+
+Expenditure levels alone are not energy burden. A household spending less in absolute terms can still face a larger relative financial burden. RECS records income in bands, so an exact expenditure-to-income ratio cannot be computed from these categories without further income assumptions.
+
+# Predicting annual household expenditure
+
+We compare a training-sample mean baseline with Lasso regression, random forest and gradient boosting (XGBoost). The revised analysis deliberately restricts predictors to codebook-verified housing, climate and demographic characteristics; this avoids including survey weights, household IDs or energy consumption and expenditure variables that could leak information about the outcome. The narrower feature set differs from the original course model.
+
+All models use the same seeded 80/20 split and five-fold training-only cross-validation. Preprocessing is fitted within resampling folds. Hyperparameters are selected by cross-validation RMSE, then evaluated once on the common held-out set. Reported R-squared is the conventional out-of-sample 1 − SSE/SST; negative values are possible. These models predict expenditure in the 2020 sample, not future energy costs or causal determinants.
+
+```{r}
+#| label: model-data
+model_data <- dat |>
+  filter(valid_cost(cost)) |>
+  transmute(cost, income = income_band(income), vintage = factor(vintage),
+            members, elderly, medical = factor(medical),
+            solar = factor(solar, levels = c(-2, 0, 1),
+                           labels = c("Not applicable", "No", "Yes")),
+            climate = factor(climate), housing = factor(housing),
+            tenure = factor(tenure),
+            sqft = if_else(is.finite(sqft) & sqft > 0, sqft, NA_real_),
+            hdd65 = if_else(hdd65 >= 0, hdd65, NA_real_),
+            cdd65 = if_else(cdd65 >= 0, cdd65, NA_real_))
+set.seed(50525)
+split <- initial_split(model_data, prop = 0.8, strata = cost)
+train <- training(split)
+test <- testing(split)
+folds <- vfold_cv(train, v = 5, strata = cost)
+common_recipe <- recipe(cost ~ ., data = train) |>
+  step_unknown(all_nominal_predictors()) |>
+  step_novel(all_nominal_predictors()) |>
+  step_impute_median(all_numeric_predictors()) |>
+  step_dummy(all_nominal_predictors(), one_hot = TRUE) |>
+  step_zv(all_predictors())
+lasso_recipe <- common_recipe |> step_normalize(all_numeric_predictors())
+metric_fn <- metric_set(rmse)
+fit_tuned <- function(spec, rec, grid) {
+  set.seed(50525)
+  wf <- workflow() |> add_recipe(rec) |> add_model(spec)
+  tuned <- tune_grid(wf, resamples = folds, grid = grid,
+                     metrics = metric_fn,
+                     control = control_grid(verbose = FALSE))
+  best <- select_best(tuned, metric = "rmse")
+  list(fit = fit(finalize_workflow(wf, best), data = train),
+       params = best, cv = show_best(tuned, metric = "rmse", n = 1))
+}
+lasso <- fit_tuned(
+  linear_reg(penalty = tune(), mixture = 1) |> set_engine("glmnet"),
+  lasso_recipe, grid_regular(penalty(range = c(-4, 3)), levels = 20))
+rf <- fit_tuned(
+  rand_forest(trees = 400, mtry = tune(), min_n = tune()) |>
+    set_engine("ranger", num.threads = 1) |> set_mode("regression"),
+  common_recipe, expand_grid(mtry = c(2L, 4L, 6L), min_n = c(5L, 15L, 30L)))
+xgb <- fit_tuned(
+  boost_tree(trees = 400, tree_depth = tune(), learn_rate = tune(),
+             min_n = tune()) |>
+    set_engine("xgboost", nthread = 1, verbosity = 0) |> set_mode("regression"),
+  common_recipe, expand_grid(tree_depth = c(2L, 4L, 6L),
+                             learn_rate = c(.03, .1),
+                             min_n = c(5L, 20L)))
+score <- function(name, prediction) {
+  stopifnot(length(prediction) == nrow(test), all(is.finite(prediction)))
+  err <- test$cost - prediction
+  tibble(model = name, rmse = sqrt(mean(err^2)), mae = mean(abs(err)),
+         r2 = 1 - sum(err^2) / sum((test$cost - mean(test$cost))^2))
+}
+model_metrics <- bind_rows(
+  score("Mean baseline", rep(mean(train$cost), nrow(test))),
+  score("Lasso", predict(lasso$fit, test)$.pred),
+  score("Random forest", predict(rf$fit, test)$.pred),
+  score("XGBoost", predict(xgb$fit, test)$.pred)) |>
+  arrange(rmse)
+knitr::kable(model_metrics, digits = 3,
+             col.names = c("Model", "RMSE (USD)", "MAE (USD)", "R-squared"))
+```
+
+The prediction sample contains `r fmt_n(nrow(train))` training and `r fmt_n(nrow(test))` held-out observations. The lowest held-out RMSE is `r money(model_metrics$rmse[1])`, achieved by `r model_metrics$model[1]`. This comparison is descriptive; any subsequent tuning should use a fresh validation sample rather than repeatedly selecting models on this test set.
+
+```{r}
+#| label: fig-models
+#| fig-cap: "Held-out prediction error on the common test sample. Lower RMSE is better. Source: authors' analysis of RECS 2020 v7."
+ggplot(model_metrics, aes(reorder(model, -rmse), rmse)) +
+  geom_col(fill = ink, width = .65) +
+  geom_text(aes(label = money(rmse)), hjust = -.1, size = 3.5) +
+  coord_flip(clip = "off") +
+  scale_y_continuous(labels = money, expand = expansion(mult = c(0, .2))) +
+  labs(x = NULL, y = "Test RMSE (USD)")
+```
+
+# Residential solar generation and expenditure
+
+We compare on-site solar generation with no on-site solar generation among households for which the question is applicable. A propensity-score model uses income, dwelling size, housing vintage, climate, household size, housing type and tenure. Nearest-neighbor matching pairs one solar household with one non-solar household without replacement; a 0.2-standard-deviation caliper on the estimated distance limits poor matches. This specification expands the original covariate set. The comparison pertains to retained matched households, not all adopters or all U.S. households.
+
+```{r}
+#| label: solar-analysis
+solar_data <- dat |>
+  filter(solar %in% c(0, 1), valid_cost(cost),
+         is.finite(sqft), sqft > 0) |>
+  transmute(doeid, cost, solar, income = factor(income),
+            vintage = factor(vintage), sqft, climate = factor(climate),
+            members, housing = factor(housing), tenure = factor(tenure)) |>
+  drop_na() |> droplevels()
+stopifnot(n_distinct(solar_data$solar) == 2)
+match_out <- MatchIt::matchit(
+  solar ~ income + vintage + sqft + climate + members + housing + tenure,
+  data = solar_data, method = "nearest", distance = "glm",
+  link = "linear.logit", ratio = 1, replace = FALSE,
+  estimand = "ATT", caliper = .2, std.caliper = TRUE)
+matched <- MatchIt::match.data(match_out)
+pairs <- matched |>
+  group_by(subclass) |>
   summarise(n = n(), treated = sum(solar == 1),
-            diff = mean(cost[solar == 1]) - mean(cost[solar == 0]),
+            difference = mean(cost[solar == 1]) - mean(cost[solar == 0]),
             .groups = "drop")
 stopifnot(nrow(pairs) > 0, all(pairs$n == 2), all(pairs$treated == 1))
-matched_diff <- mean(pairs$diff)
-# Swap labels within matched pairs, not across unrelated households.
+difference <- function(y, z) mean(y[z == 1]) - mean(y[z == 0])
+unmatched_diff <- difference(solar_data$cost, solar_data$solar)
+matched_diff <- mean(pairs$difference)
+
+# Exploratory randomization-style diagnostics: global label shuffling
+# before matching and within-pair sign flipping after matching.
+# Neither establishes exchangeability in observational data.
+B <- 9999L
 set.seed(50525)
-matched_perm <- replicate(B, mean(pairs$diff *
-                                   sample(c(-1, 1), nrow(pairs), replace = TRUE)))
-matched_p <- (1 + sum(abs(matched_perm) >= abs(matched_diff))) / (B + 1)
-
-tibble(comparison = c("Unmatched complete cases", "Matched pairs"),
-       difference_usd = c(unmatched_diff, matched_diff),
-       permutation_p = c(unmatched_p, matched_p),
-       households = c(nrow(solar_data), nrow(matched_data)))
+perm_unmatched <- replicate(B,
+  difference(solar_data$cost, sample(solar_data$solar)))
+set.seed(50525)
+perm_matched <- replicate(B,
+  mean(pairs$difference * sample(c(-1, 1), nrow(pairs), replace = TRUE)))
+perm_p <- function(x, observed) (1 + sum(abs(x) >= abs(observed))) / (length(x) + 1)
+solar_results <- tibble(
+  comparison = c("Unmatched complete cases", "Matched pairs"),
+  solar_n = c(sum(solar_data$solar == 1), nrow(pairs)),
+  non_solar_n = c(sum(solar_data$solar == 0), nrow(pairs)),
+  difference_usd = c(unmatched_diff, matched_diff),
+  diagnostic_p = c(perm_p(perm_unmatched, unmatched_diff),
+                   perm_p(perm_matched, matched_diff)))
+knitr::kable(solar_results, digits = 4,
+             col.names = c("Comparison", "Solar n", "No solar n",
+                           "Difference (USD)", "Permutation diagnostic p"))
 ```
 
-The permutation calculations rely on exchangeability (within pairs for the matched analysis). Matching on four observed covariates cannot establish that assumption or eliminate unobserved selection. Report these as exploratory diagnostics, not proof of a treatment effect.
+The matched comparison retains `r fmt_n(nrow(pairs))` pairs. The difference (solar minus no solar) is `r money(matched_diff)` per year. A negative difference means lower observed expenditure among the matched solar households; it does not measure installation costs, financing, payback, lifetime savings, or an identified causal treatment effect.
 
 ```{r}
-summary(match_out, standardize = TRUE)
-love.plot(match_out, binary = "std", var.order = "unadjusted",
-          threshold = 0.1, abs = TRUE, stat = "mean.diffs",
-          title = "Covariate balance before and after matching")
+#| label: fig-balance
+#| fig-cap: "Absolute standardized mean differences before and after matching. The 0.10 reference is a diagnostic, not proof of balance on unobserved factors."
+balance <- cobalt::bal.tab(match_out, un = TRUE, binary = "std")
+cobalt::love.plot(balance, stats = "mean.diffs", abs = TRUE,
+                  thresholds = c(m = .1), var.order = "unadjusted",
+                  colors = c("#9fb5bb", "#236f73"))
 ```
 
 ```{r}
-matched_data %>%
-  filter(cost > 0) %>%
+#| label: fig-solar
+#| fig-cap: "Observed mean annual expenditure by on-site solar status, before and after matching. Unweighted sample estimates; negative expenditures are retained."
+solar_means <- bind_rows(
+  solar_data |> mutate(sample = "Unmatched"),
+  matched |> mutate(sample = "Matched")) |>
+  group_by(sample, solar) |>
+  summarise(mean_cost = mean(cost), .groups = "drop") |>
   mutate(solar = factor(solar, levels = c(0, 1),
-                        labels = c("No solar", "Has solar"))) %>%
-  ggplot(aes(x = cost, fill = solar)) +
-  geom_density(alpha = 0.5) +
-  scale_x_log10() +
-  labs(title = "Annual energy expenditure in matched households",
-       x = "Annual expenditure (USD; log scale)", fill = "Solar") +
-  theme_minimal()
+                        labels = c("No solar", "On-site solar")))
+ggplot(solar_means, aes(sample, mean_cost, fill = solar)) +
+  geom_col(position = position_dodge(width = .72), width = .65) +
+  scale_fill_manual(values = c(muted, ink)) +
+  scale_y_continuous(labels = money) +
+  labs(x = NULL, y = "Annual expenditure (USD)", fill = NULL)
 ```
 
-## Policy implications and limitations
+Inspect the balance plot and the number of discarded households before interpreting the matched contrast. Roof characteristics, local electricity tariffs, installation timing and household preferences may still confound the relationship. Permutation diagnostics require exchangeability assumptions that the survey and matching procedure cannot establish. They are not used as evidence of causality.
 
-Consider targeted energy assistance alongside options that improve access to solar, including for households unable to finance installation or use their own roofs. The RECS snapshot does not measure installation financing or establish savings over a solar system's lifetime. The credit simulation is illustrative; its fiscal total and distribution must be rerun after the household-level correction. Review all variable coding, survey uncertainty, matching overlap, and prediction validation before using the estimates for policy decisions.
+# A targeted energy credit: static microsimulation
 
-Source: [EIA 2020 RECS microdata and documentation](https://www.eia.gov/consumption/residential/data/2020/index.php?view=microdata).
+The illustrative policy retains the original project's eligibility and credit schedule, rather than presenting it as an existing government program. Eligibility requires gross annual household income below $25,000 and annual energy expenditure per recorded household member of at least $1,293. Credits are calculated as a vintage-dependent base, $600 per member aged 65 or older, and $200 for medical-device use, less $125 for each income category above the lowest, with a floor of zero. The category penalty is not a true 5% marginal rate on income.
+
+| Housing vintage | Base credit (USD) |
+|---|---:|
+| Before 1960; 1990–2009 | 200 |
+| 1960–1989 | 120 |
+| 2010–2020 | 0 |
+
+The vintage schedule and threshold are illustrative and not empirically optimized. The 2010–2020 categories remain in the simulation, including elderly and medical-device supplements. One record per DOEID is retained; there is no join on nonunique household attributes. Ineligible households receive zero credit. Missing required inputs are reported rather than silently converted to zeros.
+
+```{r}
+#| label: policy-analysis
+policy_sample <- dat |>
+  filter(valid_cost(cost), !is.na(income), !is.na(vintage),
+         !is.na(members), members > 0, !is.na(elderly),
+         elderly >= 0, elderly <= members, !is.na(medical))
+stopifnot(!anyDuplicated(policy_sample$doeid))
+credit_fn <- function(cost, members, income, vintage, elderly, medical,
+                      threshold = 1293, cap = FALSE) {
+  base <- case_when(vintage %in% c(1, 2, 6, 7) ~ 200,
+                    vintage %in% 3:5 ~ 120, TRUE ~ 0)
+  credit <- if_else(income <= 7 & cost / members >= threshold,
+                    pmax(base + 600 * elderly + 200 * medical -
+                           125 * (income - 1), 0), 0)
+  if (cap) credit <- pmin(credit, pmax(cost, 0))
+  credit
+}
+# Deterministic tests: ineligible, eligible, new dwelling, capped.
+stopifnot(credit_fn(1000, 1, 1, 1, 0, 0) == 0,
+          credit_fn(2000, 1, 8, 1, 0, 0) == 0,
+          credit_fn(2000, 1, 1, 1, 1, 1) == 1000,
+          credit_fn(2000, 1, 1, 9, 1, 0) == 600,
+          credit_fn(2000, 1, 1, 1, 1, 1, cap = TRUE) <= 2000)
+p <- policy_sample |>
+  mutate(credit = credit_fn(cost, members, income, vintage, elderly, medical),
+         capped = credit_fn(cost, members, income, vintage, elderly, medical, cap = TRUE),
+         lower = credit_fn(cost, members, income, vintage, elderly, medical, threshold = 1000),
+         higher = credit_fn(cost, members, income, vintage, elderly, medical, threshold = 1500),
+         post_cost = cost - credit)
+stopifnot(all(p$credit >= 0), all(p$capped <= pmax(p$cost, 0)),
+          all(p$credit[p$income > 7] == 0))
+# EIA 2020 RECS: 60 jackknife replicate weights; MSE centered on full
+# estimate, scale (R-1)/R. Fixed eligibility and formula in all replicates.
+W <- as.matrix(p[rep_cols])
+jack_total <- function(x) {
+  point <- sum(x * p$weight)
+  reps <- as.numeric(crossprod(W, x))
+  se <- sqrt((ncol(W) - 1) / ncol(W) * sum((reps - point)^2))
+  c(estimate = point, se = se)
+}
+scenario <- function(name, credit) {
+  total <- jack_total(credit)
+  recipients <- jack_total(as.numeric(credit > 0))
+  tibble(scenario = name, annual_cost_usd = unname(total["estimate"]),
+         cost_se_usd = unname(total["se"]),
+         recipient_households = unname(recipients["estimate"]))
+}
+policy_results <- bind_rows(
+  scenario("Original threshold, uncapped", p$credit),
+  scenario("Credit capped at expenditure", p$capped),
+  scenario("Lower threshold ($1,000)", p$lower),
+  scenario("Higher threshold ($1,500)", p$higher))
+knitr::kable(policy_results |> mutate(across(where(is.numeric), ~ round(.x))),
+             col.names = c("Scenario", "Annual cost (USD)", "Cost SE (USD)",
+                           "Weighted recipients"))
+```
+
+The policy sample includes `r fmt_n(nrow(p))` records; `r fmt_n(nrow(dat) - nrow(p))` are excluded for missing or invalid required inputs. Under full take-up and no behavioral response, the uncapped scenario has a weighted annual fiscal cost of `r money(policy_results$annual_cost_usd[1])`. The corresponding standard error is `r money(policy_results$cost_se_usd[1])`. These are design-based estimates for the valid-input domain, not forecasts or estimates of administrative costs. The jackknife captures sampling uncertainty, not uncertainty about the policy design, missing data, take-up, or future energy prices.
+
+```{r}
+#| label: fig-credit
+#| fig-cap: "Weighted mean simulated annual credit by household income band, including zero-credit households. Source: 2020 RECS v7; hypothetical original threshold scenario."
+policy_income <- p |>
+  mutate(income_group = income_band(income)) |>
+  group_by(income_group) |>
+  summarise(sample_n = n(), mean_credit = weighted.mean(credit, weight),
+            mean_cost = weighted.mean(cost, weight),
+            mean_post_cost = weighted.mean(post_cost, weight), .groups = "drop")
+ggplot(policy_income, aes(income_group, mean_credit)) +
+  geom_col(fill = ink) + coord_flip() +
+  scale_y_continuous(labels = money) +
+  labs(x = NULL, y = "Mean annual credit (USD)")
+```
+
+```{r}
+#| label: fig-scenarios
+#| fig-cap: "Illustrative fiscal cost under alternative policy assumptions, with jackknife standard-error bars. Error bars represent sampling uncertainty only."
+ggplot(policy_results, aes(reorder(scenario, annual_cost_usd), annual_cost_usd)) +
+  geom_col(fill = ink, width = .65) +
+  geom_errorbar(aes(ymin = pmax(0, annual_cost_usd - cost_se_usd),
+                    ymax = annual_cost_usd + cost_se_usd), width = .15) +
+  coord_flip() +
+  scale_y_continuous(labels = scales::label_dollar(scale = 1e-9, suffix = "bn")) +
+  labs(x = NULL, y = "Annual fiscal cost (USD billions)")
+```
+
+# Policy implications
+
+**Target affordability directly.** Evaluate energy assistance against household resources, not just absolute spending. A per-person threshold can identify high spending but can miss households that ration energy because of financial hardship. Consider smoother income phase-outs, benefit caps, and measures of unmet energy needs.
+
+**Pair short-term assistance with access to clean technology.** The observed solar comparison motivates further evaluation of affordable financing, community solar and building-efficiency programs. It cannot establish how much a subsidy or new installation would save.
+
+**Use predictive models as screening tools, not eligibility decisions.** Out-of-sample prediction can help identify patterns for further investigation. Assess error across income and housing groups, potential exclusion, and validation in later survey years before operational use.
+
+The framework is relevant to equitable energy transitions beyond the United States, but results and eligibility thresholds are specific to the 2020 U.S. context. Adaptation to other regions requires local energy-price, building-stock, climate and household-income data, plus institutional knowledge.
+
+# Limitations and reproducibility
+
+- The study is cross-sectional; it does not identify causal effects or time trends.
+- Income is categorical and household size top-coded. Reported expenditures omit installation financing and do not fully measure energy hardship.
+- Solar non-applicability and matching restrict the study population. Residual confounding and limited overlap may remain.
+- Forecasting performance outside the 2020 sample is unknown. The revised feature set and matching design differ from the original project.
+- Policy scenarios hold consumption, prices and eligibility fixed; administrative costs and behavioral responses are excluded.
+- The underlying data and codebook are public-use EIA files. Results are generated by this Quarto source; CSV summaries and the R session information are exported below.
+
+```{r}
+#| label: export-results
+#| code-fold: true
+out <- here("analysis", "outputs")
+dir.create(out, recursive = TRUE, showWarnings = FALSE)
+write_csv(data_audit, file.path(out, "data_audit.csv"))
+write_csv(income_summary, file.path(out, "income_expenditure.csv"))
+write_csv(model_metrics, file.path(out, "model_metrics.csv"))
+write_csv(solar_results, file.path(out, "solar_results.csv"))
+write_csv(policy_results, file.path(out, "policy_scenarios.csv"))
+write_csv(policy_income, file.path(out, "policy_by_income.csv"))
+writeLines(capture.output(sessionInfo()), file.path(out, "session_info.txt"))
+```
+
+## Sources
+
+- U.S. Energy Information Administration. [2020 RECS microdata, codebook and survey documentation](https://www.eia.gov/consumption/residential/data/2020/index.php?view=microdata).
+- U.S. Energy Information Administration. [2020 RECS: Using the microdata file to compute estimates and relative standard errors](https://www.eia.gov/consumption/residential/data/2020/pdf/microdata-guide.pdf), 2023.
+- Original co-authored graduate project: [archived course report](https://xiaorui24.github.io/adv_final/).
+- [Revised project source and reproducibility instructions](https://github.com/Xiaorui24/recs-energy-policy).
