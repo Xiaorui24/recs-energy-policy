@@ -4,7 +4,17 @@
 
 A co-authored graduate research project by Xiaorui Shi and Ruiyang Zhang, revised for policy research and reproducibility. The independent repository preserves the original project's history; the original course report remains available at https://xiaorui24.github.io/adv_final/.
 
-**Status:** Revised source committed on the methodology-review branch; full R/Quarto execution and validation pending. The existing index.html is an archived course report, not a rendering of the revised analysis. Its numerical estimates must not be presented as updated results.
+**Status:** Revised analysis successfully rendered locally on December 6, 2026 (R 4.5.2). Reported HTML tables and exported CSV summaries were cross-checked; independent raw-data replication remains outstanding. The existing index.html is an archived course report, not a rendering of the revised analysis. Its numerical estimates must not be presented as updated results.
+
+## Key findings from the revised local run
+
+- 18,496 unique household records; no missing expenditure.
+- XGBoost test RMSE: $862.22, versus $1,104.23 for the training-mean baseline (21.9% lower).
+- 645 matched solar/non-solar pairs; observed annual expenditure difference: -$645.94 (not a causal estimate).
+- Illustrative $1,293 per-person threshold: $902.25 million annual cost, $66.05 million sampling SE, 2.84 million positive-credit recipient households. Assumes full take-up and valid policy inputs (18,286 records; 210 excluded).
+- Lowering the threshold to $1,000 increases estimated cost to $1.691 billion and recipients to 4.84 million.
+
+These are outputs from the revised local run, not the archived course HTML. The revised report has not yet been published to GitHub Pages.
 
 ## Policy questions
 
